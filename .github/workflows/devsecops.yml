@@ -44,7 +44,7 @@ jobs:
           docker build -t logix-backend:scan ./backend
           docker build -t logix-frontend:scan ./frontend
       - name: Escanear Backend con Trivy (CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: logix-backend:scan
           format: table
@@ -52,7 +52,7 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
       - name: Escanear Frontend con Trivy (CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: logix-frontend:scan
           format: table
