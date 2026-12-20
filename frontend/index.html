@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LogixPortal — FinLogix Austral SpA</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f4f6f9; color: #1f2937; margin: 0; padding: 24px; }
+    .card { max-width: 820px; margin: 0 auto 20px; background: #fff; padding: 24px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+    h1 { margin-top: 0; color: #0f3d6e; font-size: 1.5rem; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    input { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 4px; flex: 1; min-width: 180px; }
+    button { padding: 9px 16px; background: #0f3d6e; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+    button:hover { background: #1e5a99; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.92rem; }
+    th, td { border: 1px solid #e2e8f0; padding: 8px 10px; text-align: left; }
+    th { background: #eff6ff; color: #0f3d6e; }
+    .meta { font-size: 0.85rem; color: #475569; margin-top: 8px; }
+    .err { color: #b91c1c; font-weight: bold; }
+    .ok { color: #15803d; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>LogixPortal — FinLogix Austral SpA</h1>
+    <p>Portal seguro de liquidación y trazabilidad de carga (AWS Multi-AZ).</p>
+    <div class="row">
+      <input id="user" type="text" placeholder="Usuario" />
+      <input id="pass" type="password" placeholder="Contraseña" />
+      <button onclick="login()">Iniciar sesión</button>
+      <button onclick="cargarLiquidaciones()">Consultar Liquidaciones</button>
+    </div>
+    <div id="status" class="meta"></div>
+  </div>
+
+  <div class="card">
+    <h2>Liquidaciones de Transporte</h2>
+    <div id="nodeInfo" class="meta">Sin consultar todavía.</div>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Guía</th>
+          <th>Transportista</th>
+          <th>Ruta</th>
+          <th>Monto (CLP)</th>
+          <th>Estado</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    let jwtToken = "";
+
+    async function login() {
+      const status = document.getElementById("status");
+      status.textContent = "Autenticando...";
+      const res = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: document.getElementById("user").value,
+          password: document.getElementById("pass").value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        status.innerHTML = `<span class="err">Error: ${data.error || "Acceso denegado"}</span>`;
+        return;
+      }
+      jwtToken = data.access_token;
+      status.innerHTML = `<span class="ok">Autenticación exitosa. Token JWT activo.</span>`;
+      await cargarLiquidaciones();
+    }
+
+    async function cargarLiquidaciones() {
+      const status = document.getElementById("status");
+      const tbody = document.getElementById("tbody");
+      const nodeInfo = document.getElementById("nodeInfo");
+      const res = await fetch("/api/v1/liquidaciones", {
+        headers: { "Authorization": `Bearer ${jwtToken}` }
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        status.innerHTML = `<span class="err">Error ${res.status}: ${data.error || "No autorizado"}</span>`;
+        tbody.innerHTML = "";
+        return;
+      }
+      nodeInfo.textContent = `Respondido por nodo/AZ: ${data.node} | Usuario: ${data.usuario}`;
+      tbody.innerHTML = data.liquidaciones.map(l => `
+        <tr>
+          <td>${l.id}</td>
+          <td>${l.guia_despacho}</td>
+          <td>${l.transportista}</td>
+          <td>${l.ruta}</td>
+          <td>$${l.monto_clp.toLocaleString("es-CL")}</td>
+          <td>${l.estado}</td>
+        </tr>
+      `).join("");
+    }
+  </script>
+</body>
+</html>
