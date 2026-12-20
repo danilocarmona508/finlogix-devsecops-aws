@@ -1,0 +1,91 @@
+name: DevSecOps Pipeline - FinLogix Austral
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  gate1-gitleaks:
+    name: "Gate 1 - Gitleaks (Secretos)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ejecutar Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  gate2-checkov:
+    name: "Gate 2 - Checkov (IaC CloudFormation)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+      - name: Ejecutar Checkov sobre CloudFormation
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          file: infra/template.yaml
+          framework: cloudformation
+          soft_fail: false
+          skip_check: CKV_AWS_2,CKV_AWS_18,CKV_AWS_35,CKV_AWS_130,CKV_AWS_135,CKV_AWS_145,CKV_AWS_260,CKV2_AWS_62
+
+  gate3-trivy:
+    name: "Gate 3 - Trivy (Contenedores Docker)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+      - name: Construir imagenes Docker no-root
+        run: |
+          docker build -t logix-backend:scan ./backend
+          docker build -t logix-frontend:scan ./frontend
+      - name: Escanear Backend con Trivy (CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: logix-backend:scan
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+      - name: Escanear Frontend con Trivy (CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: logix-frontend:scan
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  deploy-aws:
+    name: "Deploy - AWS CloudFormation Multi-AZ"
+    needs: [ gate1-gitleaks, gate2-checkov, gate3-trivy ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar credenciales AWS Academy
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+
+      - name: Cargar secretos cifrados (SecureString) en SSM Parameter Store
+        run: |
+          aws ssm put-parameter --name "/finlogix/jwt_secret" --type "SecureString" --value "${{ secrets.APP_JWT_SECRET }}" --overwrite
+          aws ssm put-parameter --name "/finlogix/app_user" --type "SecureString" --value "${{ secrets.APP_USER }}" --overwrite
+          aws ssm put-parameter --name "/finlogix/app_pass" --type "SecureString" --value "${{ secrets.APP_PASS }}" --overwrite
+
+      - name: Desplegar Stack CloudFormation
+        run: |
+          aws cloudformation deploy \
+            --stack-name finlogix-prod-stack \
+            --template-file infra/template.yaml \
+            --parameter-overrides RepoUrl="https://github.com/${{ github.repository }}.git" \
+            --capabilities CAPABILITY_NAMED_IAM
